@@ -1,0 +1,114 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated player profile isolated strictly to the owning user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Player display name from Google account."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Player verified email address (private PII)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Google profile photo URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest login or update."
+        }
+      },
+      "required": ["ownerId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "GameSave": {
+      "title": "GameSave",
+      "description": "Full cloud save snapshot storing player currency, army, buildings, cities, espionage, sieges, settings, and attempts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the save owner."
+        },
+        "saveVersion": {
+          "type": "integer",
+          "description": "Schema version number of the save."
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "Client epoch milliseconds used for cross-device freshness comparison."
+        },
+        "coins": { "type": "number", "description": "Current gold coin balance." },
+        "wood": { "type": "number", "description": "Current wood balance." },
+        "stone": { "type": "number", "description": "Current stone balance." },
+        "gems": { "type": "number", "description": "Current gems balance." },
+        "playerLevel": { "type": "integer", "description": "Player level." },
+        "lives": { "type": "integer", "description": "Remaining attempts balance." },
+        "totalRecharge": { "type": "integer", "description": "Total attempt recharges." },
+        "lifetimeKills": { "type": "integer", "description": "Total lifetime enemy kills." },
+        "lifetimeCaptures": { "type": "integer", "description": "Total lifetime region captures." },
+        "data": {
+          "type": "object",
+          "description": "Native Firestore Map holding complete SaveData structure."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud save was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest cloud save write."
+        }
+      },
+      "required": [
+        "ownerId",
+        "saveVersion",
+        "clientUpdatedAt",
+        "coins",
+        "wood",
+        "stone",
+        "gems",
+        "playerLevel",
+        "lives",
+        "totalRecharge",
+        "lifetimeKills",
+        "lifetimeCaptures",
+        "data",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private player profile document accessible only by the owner."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/GameSave" },
+      "description": "Owner-isolated cloud game saves (main slot) synced across devices."
+    }
+  }
+}

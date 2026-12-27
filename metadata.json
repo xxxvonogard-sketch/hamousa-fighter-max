@@ -1,0 +1,6 @@
+{
+  "name": "حموصة المقاتل - Hamousa The Fighter",
+  "description": "لعبة استراتيجية ثلاثية الأبعاد بقيادة الملك حموصة وحرسه الذهبي وجنوده الزرق لبناء المملكة والتوسع والدفاع ضد الأعداء الحمر.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
