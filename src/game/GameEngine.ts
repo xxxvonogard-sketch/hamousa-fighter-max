@@ -22,6 +22,7 @@ import {
   getBuildingUpgradeCost,
   getBulk20Cost,
   getDifficultyRingForDistance,
+  getDirectionalMapBounds,
   getMapHalfSize,
   getRecruitCost,
   getUpgradeCost,
@@ -354,6 +355,12 @@ export class GameEngine {
 
   private castleHp = 1100;
   private castleMaxHp = 1100;
+  private palaceGateHits = 5;
+  private readonly palaceGateMaxHits = 5;
+  private palaceGateBroken = false;
+  private palaceGateHitCooldown = 0;
+  private palaceGateGroups: { group: THREE.Group; leftDoor: THREE.Mesh; rightDoor: THREE.Mesh; z: number }[] = [];
+  private palaceGateWoodMat: THREE.MeshStandardMaterial | null = null;
   private kingHealCooldown = 0;
   private kingLastDamageTimer = 99;
   private kingRegenSparkleTimer = 0;
@@ -888,22 +895,22 @@ export class GameEngine {
     }
   }
 
-  /** Golden glowing expandable map border line showing unlocked playable kingdom */
+  /** Golden glowing expandable map border line showing directional conquered kingdom bounds */
   private updateDynamicBorderLine() {
     if (this.borderLine) {
       this.scene.remove(this.borderLine);
       this.borderLine.geometry.dispose();
       (this.borderLine.material as THREE.Material).dispose();
     }
-    const h = getMapHalfSize(this.saveData.capturedRegions, this.exploredMaxDist);
+    const b = getDirectionalMapBounds(this.saveData.capturedRegions, this.exploredMaxDist);
     const pts = [
-      new THREE.Vector3(-h, 0.25, -h),
-      new THREE.Vector3(h, 0.25, -h),
-      new THREE.Vector3(h, 0.25, h),
-      new THREE.Vector3(-h, 0.25, h),
+      new THREE.Vector3(b.minX, 0.25, b.minZ),
+      new THREE.Vector3(b.maxX, 0.25, b.minZ),
+      new THREE.Vector3(b.maxX, 0.25, b.maxZ),
+      new THREE.Vector3(b.minX, 0.25, b.maxZ),
     ];
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.72 });
+    const mat = new THREE.LineBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.78 });
     this.borderLine = new THREE.LineLoop(geo, mat);
     this.scene.add(this.borderLine);
   }
@@ -1029,6 +1036,57 @@ export class GameEngine {
         }
       }
     }
+
+    // Twin breakable 3D Palace Gate Barricade Doors (South & North) — break after 5 fiery enemy shots!
+    this.palaceGateGroups = [];
+    this.palaceGateWoodMat = new THREE.MeshStandardMaterial({
+      color: 0x6b3f1f,
+      roughness: 0.72,
+      metalness: 0.22,
+    });
+    const bandMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a01b,
+      roughness: 0.35,
+      metalness: 0.85,
+    });
+    const doorW = Math.max(2.4, gateHalf * 0.94);
+    const doorH = 2.75 * heightScale;
+    const doorD = 0.34 * thicknessScale;
+    for (const gz of [maxZ, minZ]) {
+      const gGroup = new THREE.Group();
+      gGroup.position.set(0, 0, gz);
+
+      const leftDoor = new THREE.Mesh(
+        new THREE.BoxGeometry(doorW, doorH, doorD),
+        this.palaceGateWoodMat
+      );
+      leftDoor.position.set(-doorW / 2, doorH / 2, 0);
+      leftDoor.castShadow = true;
+      leftDoor.receiveShadow = true;
+      for (const by of [-doorH * 0.25, doorH * 0.25]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(doorW * 0.96, 0.16, doorD + 0.08), bandMat);
+        band.position.set(0, by, 0);
+        leftDoor.add(band);
+      }
+
+      const rightDoor = new THREE.Mesh(
+        new THREE.BoxGeometry(doorW, doorH, doorD),
+        this.palaceGateWoodMat
+      );
+      rightDoor.position.set(doorW / 2, doorH / 2, 0);
+      rightDoor.castShadow = true;
+      rightDoor.receiveShadow = true;
+      for (const by of [-doorH * 0.25, doorH * 0.25]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(doorW * 0.96, 0.16, doorD + 0.08), bandMat);
+        band.position.set(0, by, 0);
+        rightDoor.add(band);
+      }
+
+      gGroup.add(leftDoor, rightDoor);
+      this.wallGroup.add(gGroup);
+      this.palaceGateGroups.push({ group: gGroup, leftDoor, rightDoor, z: gz });
+    }
+    this.updatePalaceGateVisuals();
 
     this.wallControlBoxes = [];
 
@@ -1363,10 +1421,137 @@ export class GameEngine {
    * Spawns enemies at EVERY uncaptured center using its exact tiered power multiplier:
    * Zone 2: 50% (0.5x), Zone 3: 100% (1.0x), Zone 4: 150% (1.5x), Zone 5: 200% (2.0x)...
    */
+  /** Update palace gate door visual damage/scorch/collapse based on remaining fiery hits (5 -> 0) */
+  private updatePalaceGateVisuals() {
+    if (!this.palaceGateWoodMat) return;
+    const ratio = this.palaceGateHits / this.palaceGateMaxHits;
+    if (this.palaceGateBroken || this.palaceGateHits <= 0) {
+      this.palaceGateWoodMat.color.setHex(0x1f120b);
+      this.palaceGateWoodMat.emissive.setHex(0x330d00);
+      for (const g of this.palaceGateGroups) {
+        g.leftDoor.rotation.set(-0.95, 0.55, 0.18);
+        g.rightDoor.rotation.set(-0.92, -0.58, -0.18);
+        g.leftDoor.position.y = 0.35;
+        g.rightDoor.position.y = 0.35;
+      }
+      return;
+    }
+    const baseColor = new THREE.Color(0x6b3f1f);
+    const scorchedColor = new THREE.Color(0x2d180e);
+    this.palaceGateWoodMat.color.copy(scorchedColor).lerp(baseColor, ratio);
+    this.palaceGateWoodMat.emissive.setHex(ratio <= 0.4 ? 0x551a00 : ratio <= 0.6 ? 0x260900 : 0x000000);
+    const tilt = (1 - ratio) * 0.14;
+    for (const g of this.palaceGateGroups) {
+      g.leftDoor.rotation.set(0, 0, tilt);
+      g.rightDoor.rotation.set(0, 0, -tilt);
+      const h = (g.leftDoor.geometry as THREE.BoxGeometry).parameters.height;
+      g.leftDoor.position.y = h / 2;
+      g.rightDoor.position.y = h / 2;
+    }
+  }
+
+  /** Apply one fiery enemy weapon hit to the palace gate (breaks after 5 hits!) */
+  private damagePalaceGate(hitPos: THREE.Vector3) {
+    if (this.palaceGateBroken || this.palaceGateHitCooldown > 0) return;
+    this.palaceGateHitCooldown = 0.75;
+    this.palaceGateHits = Math.max(0, this.palaceGateHits - 1);
+    this.updatePalaceGateVisuals();
+    this.spawnBurst(hitPos.clone().setY(1.6), 0xff5a00, 14);
+    this.cameraShake = Math.max(this.cameraShake, 0.25);
+
+    if (this.palaceGateHits <= 0) {
+      this.palaceGateBroken = true;
+      this.updatePalaceGateVisuals();
+      this.spawnBurst(hitPos.clone().setY(1.8), 0xff3b00, 32);
+      this.cameraShake = 0.65;
+      this.audio.playWaveHorn();
+      this.showNotice(
+        this.msg(
+          'انكسرت بوابة القصر بعد 5 ضربات نارية من أسلحة العدو! الأعداء يدخلون — أصلحها فوراً!',
+          'Palace gate broken after 5 fiery enemy hits! Repair it immediately!'
+        ),
+        'warning'
+      );
+    } else {
+      this.audio.playArmorHit();
+      this.showNotice(
+        this.msg(
+          `ضربة نارية على بوابة القصر! المتبقي قبل الكسر: ${this.palaceGateHits}/${this.palaceGateMaxHits}`,
+          `Fiery hit on Palace Gate! Remaining: ${this.palaceGateHits}/${this.palaceGateMaxHits}`
+        ),
+        'warning'
+      );
+    }
+    this.emitSnapshot();
+  }
+
+  repairPalaceGate(silent = false): boolean {
+    if (!this.palaceGateBroken && this.palaceGateHits >= this.palaceGateMaxHits) {
+      if (!silent) {
+        this.showNotice(this.msg('بوابة القصر سليمة (5/5).', 'Palace gate is intact (5/5).'), 'info');
+      }
+      return false;
+    }
+    const coinCost = 90;
+    const woodCost = 20;
+    if (this.saveData.coins < coinCost || this.saveData.wood < woodCost) {
+      if (!silent) {
+        this.showNotice(
+          this.msg(`تحتاج ${coinCost}💰 و${woodCost}🪵 لإصلاح بوابة القصر.`, `Need ${coinCost}💰 & ${woodCost}🪵 to repair the gate.`),
+          'warning'
+        );
+      }
+      return false;
+    }
+    this.saveData.coins -= coinCost;
+    this.saveData.wood -= woodCost;
+    this.palaceGateHits = this.palaceGateMaxHits;
+    this.palaceGateBroken = false;
+    this.updatePalaceGateVisuals();
+    this.spawnBurst(new THREE.Vector3(0, 1.8, this.innerWallBounds.maxZ), 0x10b981, 20);
+    this.audio.playUpgrade();
+    this.persist();
+    if (!silent) {
+      this.showNotice(
+        this.msg('تم إصلاح وتدعيم بوابة القصر بالكامل (5/5)!', 'Palace gate fully repaired (5/5)!'),
+        'success'
+      );
+    }
+    this.emitSnapshot();
+    return true;
+  }
+
+  /** Compute a spawn coordinate at the far outer edge of the active directional map (well away from the castle gate!) */
+  private getFarMapEdgeSpawn(
+    side: 'south' | 'north' | 'east' | 'west',
+    spread = 10,
+    depthOffset = 0
+  ): { x: number; z: number } {
+    const bounds = getDirectionalMapBounds(this.saveData.capturedRegions, this.exploredMaxDist);
+    const lateral = (Math.random() - 0.5) * spread * 2;
+    const pickDist = (sideExtent: number) => {
+      const targetDist = Math.max(PERIMETER_HALF + 8, Math.min(sideExtent - 4, 155)) + depthOffset;
+      return Math.min(targetDist, Math.max(PERIMETER_HALF + 5, sideExtent - 2.5));
+    };
+    if (side === 'south') return { x: lateral, z: pickDist(bounds.maxZ) };
+    if (side === 'north') return { x: lateral, z: -pickDist(-bounds.minZ) };
+    if (side === 'east') return { x: pickDist(bounds.maxX), z: lateral };
+    return { x: -pickDist(-bounds.minX), z: lateral };
+  }
+
+  private getEdgeSideLabel(side: 'south' | 'north' | 'east' | 'west'): { ar: string; en: string } {
+    if (side === 'south') return { ar: 'أقصى الجنوب', en: 'far south edge' };
+    if (side === 'north') return { ar: 'أقصى الشمال', en: 'far north edge' };
+    if (side === 'east') return { ar: 'أقصى الشرق', en: 'far east edge' };
+    return { ar: 'أقصى الغرب', en: 'far west edge' };
+  }
+
   private spawnEnemyGarrisons() {
-    // Light scout patrol across main bridge at 50% (halved!) power
-    this.spawnUnit('red_soldier', -2.4, 16.5, false, 0.5);
-    this.spawnUnit('red_soldier', 2.4, 16.5, false, 0.5);
+    // Distant scout patrol spawns at the far southern edge of the map (never right at the castle gate!)
+    const s1 = this.getFarMapEdgeSpawn('south', 6);
+    const s2 = this.getFarMapEdgeSpawn('south', 6);
+    this.spawnUnit('red_soldier', s1.x, s1.z, false, 0.5);
+    this.spawnUnit('red_soldier', s2.x, s2.z, false, 0.5);
 
     ALL_CAPTURABLE_REGIONS.forEach((rid) => {
       if (this.saveData.capturedRegions.includes(rid)) return;
@@ -1514,10 +1699,20 @@ export class GameEngine {
   }
 
   /**
-   * Executes a tip sent by «حموضه الأصلي» directly at +25% higher cost than original price.
+   * Executes ANY tip sent by «حموضه الأصلي» directly at +25% higher cost than original price.
    */
   executeAdvisorTip(
-    action: 'winter_gear' | 'summon_medic' | 'upgrade_weapons' | 'upgrade_autospawn' | 'buy_bulk20'
+    action:
+      | 'winter_gear'
+      | 'summon_medic'
+      | 'upgrade_weapons'
+      | 'upgrade_autospawn'
+      | 'buy_bulk20'
+      | 'repair_gate'
+      | 'hire_spy'
+      | 'buy_siege_gear'
+      | 'upgrade_walls'
+      | 'boost_resources'
   ): boolean {
     const prem = (base: number) => Math.ceil(base * 1.25);
 
@@ -1593,6 +1788,113 @@ export class GameEngine {
       }
       this.saveData.coins -= extraFee;
       this.buyBulk20Troops('assist');
+      return true;
+    }
+
+    if (action === 'repair_gate') {
+      const cost = prem(90);
+      if (this.saveData.coins < cost) {
+        this.showNotice(this.msg(`تحتاج ${cost}💰 لإصلاح بوابة القصر (+25%)`, `Need ${cost}💰 (+25% tip fee)`), 'warning');
+        return false;
+      }
+      this.saveData.coins -= cost;
+      this.palaceGateHits = this.palaceGateMaxHits;
+      this.palaceGateBroken = false;
+      this.castleHp = Math.min(this.castleMaxHp, this.castleHp + this.castleMaxHp * 0.25);
+      this.updatePalaceGateVisuals();
+      this.spawnBurst(new THREE.Vector3(0, 1.8, this.innerWallBounds.maxZ), 0x10b981, 22);
+      this.audio.playUpgrade();
+      this.persist();
+      this.showNotice(this.msg(`تم تنفيذ النصيحة: إصلاح بوابة القصر (5/5) وترميم +25% (${cost}💰)!`, `Executed tip: Palace gate repaired (5/5) & +25% HP!`), 'success');
+      this.emitSnapshot();
+      return true;
+    }
+
+    if (action === 'hire_spy') {
+      const baseCost = SPY_RANK_DEFS.pro.hireCost;
+      const cost = prem(baseCost);
+      const extraFee = cost - baseCost;
+      if (this.saveData.coins < cost) {
+        this.showNotice(this.msg(`تحتاج ${cost}💰 لتجنيد جاسوس عبر النصيحة (+25%)`, `Need ${cost}💰 (+25% tip fee)`), 'warning');
+        return false;
+      }
+      const st = this.getStrategy();
+      if (st.spies.length >= 6) {
+        this.showNotice(this.msg('لديك الحد الأقصى من الجواسيس (6/6)!', 'Max spies reached (6/6)!'), 'info');
+        return false;
+      }
+      const prevLen = st.spies.length;
+      this.saveData.coins -= extraFee;
+      this.hireSpy('pro');
+      if (st.spies.length === prevLen) {
+        this.saveData.coins += extraFee;
+        return false;
+      }
+      this.showNotice(this.msg(`تم تنفيذ نصيحة التجسس: تجنيد جاسوس محترف (${cost}💰)!`, `Executed tip: Hired Pro Spy (${cost}💰)!`), 'success');
+      this.persist();
+      this.emitSnapshot();
+      return true;
+    }
+
+    if (action === 'buy_siege_gear') {
+      const cost = prem(160);
+      if (this.saveData.coins < cost) {
+        this.showNotice(this.msg(`تحتاج ${cost}💰 لشراء منجنيق حصار عبر النصيحة (+25%)`, `Need ${cost}💰 (+25% tip fee)`), 'warning');
+        return false;
+      }
+      this.saveData.coins -= cost;
+      const st = this.getStrategy();
+      st.siegeEquip.catapult = (st.siegeEquip.catapult ?? 0) + 1;
+      st.siegeEquip.ram = (st.siegeEquip.ram ?? 0) + 1;
+      this.audio.playUpgrade();
+      this.persist();
+      this.showNotice(this.msg(`تم تنفيذ نصيحة الحصار: +1 منجنيق +1 مدق حصار (${cost}💰)!`, `Executed tip: +1 Catapult & +1 Ram (${cost}💰)!`), 'success');
+      this.emitSnapshot();
+      return true;
+    }
+
+    if (action === 'upgrade_walls') {
+      const baseCost = getBuildingUpgradeCost('walls', this.saveData.buildings.walls).coins;
+      const cost = prem(baseCost);
+      if (this.saveData.coins < cost) {
+        this.showNotice(this.msg(`تحتاج ${cost}💰 لترقية الأسوار والحرس (+25%)`, `Need ${cost}💰 (+25% tip fee)`), 'warning');
+        return false;
+      }
+      if (this.saveData.buildings.walls >= BUILDING_DEFS.walls.maxLevel) {
+        this.showNotice(this.msg('الأسوار وصلت لأعلى مستوى!', 'Walls already at max level!'), 'info');
+        return false;
+      }
+      this.saveData.coins -= cost;
+      this.saveData.buildings.walls += 1;
+      this.saveData.wallGarrisons.inner = Math.min(12, (this.saveData.wallGarrisons.inner ?? 2) + 1);
+      this.palaceGateHits = this.palaceGateMaxHits;
+      this.palaceGateBroken = false;
+      this.rebuildWallsAndGuards();
+      this.audio.playUpgrade();
+      this.persist();
+      this.showNotice(this.msg(`تم تنفيذ النصيحة: ترقية الأسوار والحرس وتدعيم البوابة (${cost}💰)!`, `Executed tip: Walls upgraded & gate reinforced!`), 'success');
+      this.emitSnapshot();
+      return true;
+    }
+
+    if (action === 'boost_resources') {
+      const cost = prem(120);
+      if (this.saveData.coins < cost) {
+        this.showNotice(this.msg(`تحتاج ${cost}💰 لشراء حزمة الموارد الاستراتيجية (+25%)`, `Need ${cost}💰 (+25% tip fee)`), 'warning');
+        return false;
+      }
+      this.saveData.coins -= cost;
+      const st = this.getStrategy();
+      st.resources.food += 120;
+      st.resources.iron += 80;
+      st.resources.weapons += 60;
+      st.resources.materials += 90;
+      this.saveData.wood += 40;
+      this.saveData.stone += 40;
+      this.audio.playCoin();
+      this.persist();
+      this.showNotice(this.msg(`تم تنفيذ النصيحة: +120 طعام · +80 حديد · +90 مواد · +60 أسلحة (${cost}💰)!`, `Executed tip: Strategy resource pack delivered!`), 'success');
+      this.emitSnapshot();
       return true;
     }
 
@@ -2505,11 +2807,14 @@ export class GameEngine {
     this.saveData.wood -= c.wood;
     this.saveData.stone -= c.stone;
     this.castleHp = Math.min(this.castleMaxHp, this.castleHp + this.castleMaxHp * 0.35);
+    this.palaceGateHits = this.palaceGateMaxHits;
+    this.palaceGateBroken = false;
+    this.updatePalaceGateVisuals();
     this.spawnBurst(new THREE.Vector3(0, 2.2, -3.5), 0x10b981, 18);
     this.audio.playUpgrade();
     this.persist();
     this.showNotice(
-      this.msg('تم ترميم القلعة والأسوار (+35% صحة)!', 'Repaired castle & walls (+35% HP)!'),
+      this.msg('تم ترميم القلعة والأسوار وإعادة بناء البوابة (5/5)!', 'Repaired castle, walls & palace gate (5/5)!'),
       'success'
     );
     this.emitSnapshot();
@@ -3102,7 +3407,7 @@ export class GameEngine {
     );
   }
 
-  /** Wave scaling starts halved (0.5x = 50%), growing +50% per wave tier! */
+  /** Wave scaling starts halved (0.5x = 50%), growing +50% per wave tier! Spawns from far map edge! */
   spawnWaveNow(sizeBoost = 0) {
     if (this.gameOver) return;
     this.waveNumber++;
@@ -3111,28 +3416,31 @@ export class GameEngine {
     const capturedCenters = Math.max(0, this.saveData.capturedRegions.length - 1);
     const powerMult = 0.5 + (this.waveNumber - 1) * 0.5 + capturedCenters * 0.25;
     const soldierCount = 2 + this.waveNumber + sizeBoost + Math.floor(capturedCenters / 2);
+    const sides: ('south' | 'north' | 'east' | 'west')[] = ['south', 'east', 'west', 'north'];
+    const side = sides[(this.waveNumber - 1) % sides.length];
+    const sideLabel = this.getEdgeSideLabel(side);
+    const castlePos = BUILDING_DEFS.castle.position;
 
     for (let i = 0; i < soldierCount; i++) {
-      const x = -5.5 + (i * 11) / Math.max(1, soldierCount - 1) + (Math.random() - 0.5) * 1.4;
-      const z = 24 + Math.random() * 4.5;
-      const u = this.spawnUnit('red_soldier', x, z, false, powerMult);
-      u.destination.set(0, 0, RIVER_Z);
+      const sp = this.getFarMapEdgeSpawn(side, 12, (Math.random() - 0.5) * 3.5);
+      const u = this.spawnUnit('red_soldier', sp.x, sp.z, false, powerMult);
+      u.destination.set(castlePos.x, 0, castlePos.z + 3.2);
       u.state = 'moving';
     }
 
     const giantCount = this.waveNumber >= 2 ? Math.min(3, Math.floor(this.waveNumber / 2)) : 0;
     for (let g = 0; g < giantCount; g++) {
-      const gx = (g - (giantCount - 1) / 2) * 4.2;
-      const giant = this.spawnUnit('red_giant', gx, 28.5 + g * 1.5, false, powerMult);
-      giant.destination.set(0, 0, RIVER_Z);
+      const gsp = this.getFarMapEdgeSpawn(side, 8, 1.5 + g * 1.2);
+      const giant = this.spawnUnit('red_giant', gsp.x, gsp.z, false, powerMult);
+      giant.destination.set(castlePos.x, 0, castlePos.z + 3.2);
       giant.state = 'moving';
     }
 
     this.audio.playCommanderCall('king', 'reinforcement');
     this.showNotice(
       this.msg(
-        `موجة حمراء ${this.waveNumber} (قوة ${Math.round(powerMult * 100)}%)${giantCount > 0 ? ` + ${giantCount} عملاق!` : '!'}`,
-        `Red wave ${this.waveNumber} (${Math.round(powerMult * 100)}% power)${giantCount > 0 ? ` + ${giantCount} Giant!` : '!'}`
+        `موجة حمراء ${this.waveNumber} قادمة من ${sideLabel.ar} نحو بوابة القلعة (قوة ${Math.round(powerMult * 100)}%)${giantCount > 0 ? ` + ${giantCount} عملاق!` : '!'}`,
+        `Red wave ${this.waveNumber} marching from the ${sideLabel.en} (${Math.round(powerMult * 100)}% power)${giantCount > 0 ? ` + ${giantCount} Giant!` : '!'}`
       ),
       'warning'
     );
@@ -3204,6 +3512,10 @@ export class GameEngine {
     this.rebuildAllBuildings();
     this.syncCastleStats();
     this.castleHp = this.castleMaxHp;
+    this.palaceGateHits = this.palaceGateMaxHits;
+    this.palaceGateBroken = false;
+    this.palaceGateHitCooldown = 0;
+    this.updatePalaceGateVisuals();
     ALL_CAPTURABLE_REGIONS.forEach((rid) => {
       const cap = this.saveData.capturedRegions.includes(rid);
       this.regionProgress.set(rid, cap ? 1 : 0);
@@ -3307,11 +3619,11 @@ export class GameEngine {
     return out;
   }
 
-  private applyWorldConstraints(pos: THREE.Vector3, radius = 0.55) {
-    // Dynamic expanding playable map border (grows as centers are captured AND as King explores!)
-    const mapHalf = getMapHalfSize(this.saveData.capturedRegions, this.exploredMaxDist);
-    pos.x = THREE.MathUtils.clamp(pos.x, -mapHalf, mapHalf);
-    pos.z = THREE.MathUtils.clamp(pos.z, -mapHalf, mapHalf);
+  private applyWorldConstraints(pos: THREE.Vector3, radius = 0.55, isEnemy = false) {
+    // Dynamic expanding playable map border (grows strongly on captured region sides!)
+    const bounds = getDirectionalMapBounds(this.saveData.capturedRegions, this.exploredMaxDist);
+    pos.x = THREE.MathUtils.clamp(pos.x, bounds.minX, bounds.maxX);
+    pos.z = THREE.MathUtils.clamp(pos.z, bounds.minZ, bounds.maxZ);
 
     // River collision: crossable over all 5 wooden bridges!
     let onBridge = false;
@@ -3329,12 +3641,14 @@ export class GameEngine {
     // Castle rampart collisions synced to exact proportional innerWallBounds!
     const { halfX, minZ, maxZ } = this.innerWallBounds;
     const gateHalf = 3.1 + (this.saveData.buildings.castle - 1) * 0.1;
-    // South wall
-    if (Math.abs(pos.x) > gateHalf && Math.abs(pos.x) < halfX + 0.5 && pos.z > maxZ - 0.85 && pos.z < maxZ + 0.85) {
+    // South wall (and closed palace gate blocks ENEMIES only until broken after 5 fiery hits!)
+    const southBlocked = Math.abs(pos.x) > gateHalf || (isEnemy && !this.palaceGateBroken);
+    if (southBlocked && Math.abs(pos.x) < halfX + 0.5 && pos.z > maxZ - 0.85 && pos.z < maxZ + 0.85) {
       pos.z = pos.z < maxZ ? maxZ - 0.85 : maxZ + 0.85;
     }
-    // North wall
-    if (Math.abs(pos.x) > gateHalf && Math.abs(pos.x) < halfX + 0.5 && pos.z > minZ - 0.85 && pos.z < minZ + 0.85) {
+    // North wall (and closed palace gate blocks ENEMIES only until broken after 5 fiery hits!)
+    const northBlocked = Math.abs(pos.x) > gateHalf || (isEnemy && !this.palaceGateBroken);
+    if (northBlocked && Math.abs(pos.x) < halfX + 0.5 && pos.z > minZ - 0.85 && pos.z < minZ + 0.85) {
       pos.z = pos.z < minZ ? minZ - 0.85 : minZ + 0.85;
     }
     // Side walls
@@ -4056,9 +4370,9 @@ export class GameEngine {
           const panSpeed = 24 * dt;
           const wx = nx * cos + nz * sin;
           const wz = -nx * sin + nz * cos;
-          const lim = getMapHalfSize(this.saveData.capturedRegions) - 2;
-          this.camGoalTarget.x = THREE.MathUtils.clamp(this.camGoalTarget.x + wx * panSpeed, -lim, lim);
-          this.camGoalTarget.z = THREE.MathUtils.clamp(this.camGoalTarget.z + wz * panSpeed, -lim, lim);
+          const b = getDirectionalMapBounds(this.saveData.capturedRegions, this.exploredMaxDist);
+          this.camGoalTarget.x = THREE.MathUtils.clamp(this.camGoalTarget.x + wx * panSpeed, b.minX + 2, b.maxX - 2);
+          this.camGoalTarget.z = THREE.MathUtils.clamp(this.camGoalTarget.z + wz * panSpeed, b.minZ + 2, b.maxZ - 2);
         }
 
         const livingMedics = this.units.filter((u) => u.kind === 'blue_medic');
@@ -4586,34 +4900,31 @@ export class GameEngine {
     labelAr: string,
     labelEn: string
   ) {
-    const spots = fromAll4Kingdoms
-      ? [
-          { x: 0, z: 36 },
-          { x: 0, z: -36 },
-          { x: 36, z: 0 },
-          { x: -36, z: 0 },
-        ]
-      : [{ x: (Math.random() > 0.5 ? 1 : -1) * 6, z: 26 }];
+    const allSides: ('south' | 'north' | 'east' | 'west')[] = ['south', 'north', 'east', 'west'];
+    const pickedSide = allSides[Math.floor(Math.random() * allSides.length)];
+    const sideLabel = this.getEdgeSideLabel(pickedSide);
 
     for (let i = 0; i < count; i++) {
-      const s = spots[i % spots.length];
-      const jitterX = (Math.random() - 0.5) * 9;
-      const jitterZ = (Math.random() - 0.5) * 6;
+      const side = fromAll4Kingdoms ? allSides[i % allSides.length] : pickedSide;
+      const sp = this.getFarMapEdgeSpawn(side, fromAll4Kingdoms ? 14 : 11, (Math.random() - 0.5) * 4);
       const kind: UnitKind = fromAll4Kingdoms && i % 15 === 0 ? 'red_giant' : 'red_soldier';
       this.waveSpawnQueue.push({
         kind,
-        x: s.x + jitterX,
-        z: s.z + jitterZ,
+        x: sp.x,
+        z: sp.z,
         mult: strengthMult,
       });
     }
     this.waveActive = true;
     this.audio.playWaveHorn();
-    this.showNotice(this.msg(labelAr, labelEn), 'warning');
+    const dirSuffixAr = fromAll4Kingdoms ? ' (من أطراف الخريطة الأربع)' : ` (قادمين من ${sideLabel.ar})`;
+    const dirSuffixEn = fromAll4Kingdoms ? ' (from all 4 map edges)' : ` (from ${sideLabel.en})`;
+    this.showNotice(this.msg(labelAr + dirSuffixAr, labelEn + dirSuffixEn), 'warning');
   }
 
   private stepWaves(dt: number) {
     const enemies = this.units.filter((u) => u.team === 'enemy');
+    const castlePos = BUILDING_DEFS.castle.position;
 
     // Staggered spawn queue (max 2 units / 0.45s, capped for smooth weak/medium device FPS)
     if (this.waveSpawnQueue.length > 0 && enemies.length < 52) {
@@ -4625,7 +4936,7 @@ export class GameEngine {
           const item = this.waveSpawnQueue.shift();
           if (!item) break;
           const u = this.spawnUnit(item.kind, item.x, item.z, false, item.mult);
-          u.destination.set(0, 0, RIVER_Z);
+          u.destination.set(castlePos.x, 0, castlePos.z + 3.2);
           u.state = 'moving';
         }
       }
@@ -4641,8 +4952,8 @@ export class GameEngine {
           20,
           0.5,
           false,
-          'هجوم عادي قادم: 20 جندي أحمر (قوة 50%)!',
-          'Normal Attack: 20 red soldiers incoming (0.5x)!'
+          'هجوم عادي قادم: 20 جندي أحمر نحو بوابة القلعة',
+          'Normal Attack: 20 red soldiers marching to castle gate'
         );
       } else if (this.weakRaidTimer <= 0) {
         this.weakRaidTimer = 50;
@@ -4650,8 +4961,8 @@ export class GameEngine {
           20,
           0.5,
           false,
-          'غارة جانبية: 20 جندي أحمر (قوة 50%)!',
-          'Weak Raid: 20 red soldiers flanking (0.5x)!'
+          'غارة جانبية: 20 جندي أحمر نحو بوابة القلعة',
+          'Weak Raid: 20 red soldiers flanking to castle gate'
         );
       }
     }
@@ -5153,10 +5464,37 @@ export class GameEngine {
         continue;
       }
 
-      // Enemy marches toward castle during active wave if no target nearby
+      // Enemy marches toward intact palace gate (shoots fiery rounds until 5 hits break it!) or castle during active wave
       if (u.team === 'enemy' && !target && this.waveActive) {
-        u.destination.set(castlePos.x, 0, castlePos.z + 3.2);
-        if (Math.hypot(pos.x - castlePos.x, pos.z - (castlePos.z + 3.2)) < u.attackRange * 0.75) {
+        const nearestGateZ = pos.z >= 0 ? this.innerWallBounds.maxZ : this.innerWallBounds.minZ;
+        const gateAimZ = pos.z >= 0 ? nearestGateZ + 1.0 : nearestGateZ - 1.0;
+
+        if (!this.palaceGateBroken && Math.hypot(pos.x, pos.z - nearestGateZ) < u.attackRange * 0.95) {
+          _tmpVecA.set(-pos.x, 0, nearestGateZ - pos.z);
+          if (_tmpVecA.lengthSq() > 0.001) {
+            u.visual.root.rotation.y = Math.atan2(_tmpVecA.x, _tmpVecA.z);
+          }
+          if (u.cooldownLeft <= 0) {
+            u.cooldownLeft = u.attackCooldown;
+            u.attackAnim = 0.24;
+            u.recoilPitch = u.kind === 'red_giant' ? 0.24 : 0.16;
+            u.visual.muzzlePoint.getWorldPosition(_tmpVecC);
+            this.fireProjectile(
+              _tmpVecC.clone(),
+              new THREE.Vector3(0, 1.5, nearestGateZ),
+              'enemy',
+              u.damage,
+              true
+            );
+            this.spawnBurst(_tmpVecC.clone(), 0xff5a00, 4);
+            this.damagePalaceGate(new THREE.Vector3(0, 1.6, nearestGateZ));
+          }
+          this.animateUnit(u, false, dt);
+          continue;
+        }
+
+        u.destination.set(castlePos.x, 0, this.palaceGateBroken ? castlePos.z + 3.2 : gateAimZ);
+        if (this.palaceGateBroken && Math.hypot(pos.x - castlePos.x, pos.z - (castlePos.z + 3.2)) < u.attackRange * 0.75) {
           if (u.cooldownLeft <= 0) {
             this.castleHp = Math.max(0, this.castleHp - u.damage);
             u.cooldownLeft = u.attackCooldown;
@@ -5169,6 +5507,7 @@ export class GameEngine {
               0,
               u.kind === 'red_giant'
             );
+            this.spawnBurst(_tmpVecC.clone(), 0xff5a00, 3);
             if (this.castleHp <= 0) {
               this.gameOver = true;
               this.cameraShake = 0.85;
@@ -5261,7 +5600,7 @@ export class GameEngine {
               u.damage,
               u.kind === 'red_giant' || u.kind === 'blue_captain'
             );
-            this.spawnBurst(_tmpVecC.clone(), u.team === 'player' ? 0xfef08a : 0xff7070, 2);
+            this.spawnBurst(_tmpVecC.clone(), u.team === 'player' ? 0xfef08a : 0xff5500, u.team === 'enemy' ? 4 : 2);
           } else {
             this.damageUnit(target, u.damage, pos.x, pos.z);
             this.audio.playSwordHit({ x: pos.x, y: 1.2, z: pos.z });
@@ -5372,7 +5711,7 @@ export class GameEngine {
         }
       }
 
-      this.applyWorldConstraints(pos, 0.52);
+      this.applyWorldConstraints(pos, 0.52, u.team === 'enemy');
       const animMode = this.animLod.shouldAnimate(lod, inView, false, u.attackAnim > 0, frameIndex, u.id);
       if (animMode !== 'skip') {
         this.animateUnit(u, moving, animMode === 'simplified' ? dt * 2 : dt);
@@ -5461,6 +5800,27 @@ export class GameEngine {
 
     if (target.hp > 0) {
       this.audio.playArmorHit();
+      // Enemy self-defense retaliation: alert wounded enemy & nearby comrades to return fire with weapons!
+      if (target.team === 'enemy' && srcX !== undefined && srcZ !== undefined) {
+        const attacker = this.unitSpatialQuery
+          .query(srcX, srcZ, 3.2, this.nearbyUnitsScratch)
+          .find((entry) => entry.unit.team === 'player')?.unit;
+        if (attacker) {
+          target.targetId = attacker.id;
+          const squadNear = this.unitSpatialQuery.query(
+            target.visual.root.position.x,
+            target.visual.root.position.z,
+            9,
+            this.nearbyUnitsScratch
+          );
+          for (let si = 0; si < squadNear.length; si++) {
+            const ally = squadNear[si].unit;
+            if (ally.team === 'enemy' && ally.targetId === null) {
+              ally.targetId = attacker.id;
+            }
+          }
+        }
+      }
     }
 
     if (target.hp <= 0) {
@@ -5565,6 +5925,10 @@ export class GameEngine {
   }
 
   private stepProjectiles(dt: number) {
+    this.palaceGateHitCooldown = Math.max(0, this.palaceGateHitCooldown - dt);
+    const { maxZ, minZ } = this.innerWallBounds;
+    const gateHalf = 3.2 + (this.saveData.buildings.castle - 1) * 0.12;
+
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
@@ -5572,7 +5936,18 @@ export class GameEngine {
       p.mesh.position.copy(p.pos);
 
       let hit = false;
-      if (p.damage > 0) {
+      // Fiery enemy weapon hits against intact palace gate barricades!
+      if (
+        p.team === 'enemy' &&
+        !this.palaceGateBroken &&
+        Math.abs(p.pos.x) <= gateHalf + 0.5 &&
+        (Math.abs(p.pos.z - maxZ) < 0.9 || Math.abs(p.pos.z - minZ) < 0.9)
+      ) {
+        this.damagePalaceGate(p.pos);
+        hit = true;
+      }
+
+      if (!hit && p.damage > 0) {
         const nearby = this.unitSpatialQuery.query(p.pos.x, p.pos.z, 2.0, this.nearbyUnitsScratch);
         for (let ni = 0; ni < nearby.length; ni++) {
           const u = nearby[ni].unit;
@@ -5784,6 +6159,9 @@ export class GameEngine {
       medicCount,
       castleHp: Math.round(this.castleHp),
       castleMaxHp: Math.round(this.castleMaxHp),
+      palaceGateHits: this.palaceGateHits,
+      palaceGateMaxHits: this.palaceGateMaxHits,
+      palaceGateBroken: this.palaceGateBroken,
       wallGuardsCount: this.wallGuards.length,
       selectedCount: selected.length,
       selectedLabel,

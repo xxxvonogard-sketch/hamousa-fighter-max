@@ -355,6 +355,9 @@ export interface GameSnapshot {
   medicCount: number;
   castleHp: number;
   castleMaxHp: number;
+  palaceGateHits: number;
+  palaceGateMaxHits: number;
+  palaceGateBroken: boolean;
   wallGuardsCount: number;
   selectedCount: number;
   selectedLabel: string;

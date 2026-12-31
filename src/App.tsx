@@ -64,6 +64,7 @@ import {
   UNIT_DEFS,
 } from './game/data';
 import { GameEngine, type SelectionBoxRect } from './game/GameEngine';
+import { SPY_RANK_DEFS } from './game/strategySystems';
 import { APP_BUILD_ID, APP_VERSION, MANDATORY_UPDATE_MS } from './game/version';
 import type { GameSnapshot, RecruitableKind } from './game/types';
 
@@ -392,6 +393,66 @@ export default function App() {
       costCoins: prem(s.bulk20NextCost),
     });
 
+    // Strategic purchasable tips from «حموضه الأصلي» (EVERY tip type can be bought directly at +25%!)
+    tips.push({
+      text: ar
+        ? s.palaceGateBroken
+          ? 'تحذير! بوابة القصر انكسرت بعد 5 ضربات نارية من أسلحة العدو! أصلحها فوراً لمنع دخولهم.'
+          : `بوابة القصر تصمد أمام 5 ضربات نارية (الحالية: ${s.palaceGateHits}/${s.palaceGateMaxHits}). يمكنني ترميمها وتدعيمها الآن!`
+        : s.palaceGateBroken
+          ? 'Alert! Palace gate broke after 5 fiery enemy hits! Repair it now to block invaders.'
+          : `Palace gate holds 5 fiery hits (${s.palaceGateHits}/${s.palaceGateMaxHits}). Repair & reinforce it now!`,
+      action: 'repair_gate',
+      actionLabelAr: 'شراء نصيحة: إصلاح البوابة (+25%)',
+      actionLabelEn: 'Buy Tip: Repair Gate (+25%)',
+      costCoins: prem(90),
+    });
+
+    if (s.strategy.spies.length < 6) {
+      tips.push({
+        text: ar
+          ? 'نصيحة تجسس: جنّد جاسوساً محترفاً الآن لكشف البوابة الضعيفة (+30% ضرر حصار) وتقليل كمائن القوافل!'
+          : 'Espionage Tip: Hire a Pro Spy now to reveal weak gates (+30% siege DMG) and cut convoy ambushes!',
+        action: 'hire_spy',
+        actionLabelAr: 'شراء نصيحة: جاسوس محترف',
+        actionLabelEn: 'Buy Tip: Pro Spy',
+        costCoins: prem(SPY_RANK_DEFS.pro.hireCost),
+      });
+    }
+
+    tips.push({
+      text: ar
+        ? 'نصيحة حصار: جهّز +1 منجنيق و+1 مدق حصار الآن لكسر أسوار القلاع الحمراء بسرعة!'
+        : 'Siege Tip: Buy +1 Catapult & +1 Ram right now to breach red castle walls fast!',
+      action: 'buy_siege_gear',
+      actionLabelAr: 'شراء نصيحة: منجنيق ومدق',
+      actionLabelEn: 'Buy Tip: Catapult + Ram',
+      costCoins: prem(160),
+    });
+
+    if (s.buildings.walls < BUILDING_DEFS.walls.maxLevel) {
+      const wallBase = getBuildingUpgradeCost('walls', s.buildings.walls).coins;
+      tips.push({
+        text: ar
+          ? 'نصيحة دفاع: الأعداء بأسلحتهم النارية يزحفون من أقصى الخريطة! طوّر الأسوار والحرس وتدعيم البوابة الآن.'
+          : 'Defense Tip: Armed enemies march from the far edges! Upgrade walls, guards & gate now.',
+        action: 'upgrade_walls',
+        actionLabelAr: 'شراء نصيحة: ترقية الأسوار والحرس',
+        actionLabelEn: 'Buy Tip: Upgrade Walls',
+        costCoins: prem(wallBase),
+      });
+    }
+
+    tips.push({
+      text: ar
+        ? 'نصيحة المدن والحصار: احصل فوراً على حزمة موارد (طعام + حديد + مواد بناء + أسلحة + خشب + حجر)!'
+        : 'City & Siege Tip: Grab an instant pack of Food, Iron, Materials, Weapons, Wood & Stone!',
+      action: 'boost_resources',
+      actionLabelAr: 'شراء نصيحة: حزمة الموارد',
+      actionLabelEn: 'Buy Tip: Resource Pack',
+      costCoins: prem(120),
+    });
+
     const chosen = tips[tipIdxRef.current % tips.length];
     tipIdxRef.current++;
     return chosen;
@@ -635,6 +696,26 @@ export default function App() {
                       ? `حلقة ${snap.currentRing.index}: ${snap.currentRing.labelAr} (${snap.currentRing.powerPercent}%)`
                       : `Ring ${snap.currentRing.index}: ${snap.currentRing.labelEn} (${snap.currentRing.powerPercent}%)`}
                   </span>
+                </div>
+                <div className="pointer-events-auto mt-0.5 flex items-center justify-between gap-2 text-[10px] font-bold">
+                  <span className={snap.palaceGateBroken ? 'text-rose-400' : snap.palaceGateHits <= 2 ? 'text-amber-300' : 'text-emerald-300'}>
+                    {isAr
+                      ? snap.palaceGateBroken
+                        ? 'بوابة القصر: مكسورة!'
+                        : `بوابة القصر: ${snap.palaceGateHits}/${snap.palaceGateMaxHits} ضربات`
+                      : snap.palaceGateBroken
+                        ? 'Palace Gate: BROKEN!'
+                        : `Palace Gate: ${snap.palaceGateHits}/${snap.palaceGateMaxHits} hits`}
+                  </span>
+                  {(snap.palaceGateBroken || snap.palaceGateHits < snap.palaceGateMaxHits) && (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.repairPalaceGate()}
+                      className="rounded bg-amber-500 px-1.5 py-0.5 text-[9px] font-extrabold text-[#11151b] hover:bg-amber-400 cursor-pointer"
+                    >
+                      {isAr ? 'إصلاح' : 'Repair'}
+                    </button>
+                  )}
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-[10px] font-semibold">
                   <span className={snap.season === 'winter' ? 'text-sky-300' : snap.season === 'autumn' ? 'text-amber-300' : snap.season === 'summer' ? 'text-yellow-300' : 'text-emerald-300'}>
@@ -912,7 +993,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Dismissible «حموضه الأصلي» Actionable Tip Toast */}
+          {/* Dismissible «حموضه الأصلي» Actionable Tip Toast (ALL tip types purchasable!) */}
           {snap.started && advisorTip && (
             <AdvisorTipToast
               tip={advisorTip}
@@ -922,6 +1003,7 @@ export default function App() {
                 const ok = engineRef.current?.executeAdvisorTip(action);
                 if (ok) setAdvisorTip(null);
               }}
+              onNextTip={() => setAdvisorTip(buildContextualTip(snap))}
               onClose={() => setAdvisorTip(null)}
             />
           )}

@@ -1046,12 +1046,58 @@ export function getStartingExploredCells(): string[] {
   return cells;
 }
 
-/** Dynamic playable map half-size expands every time player captures a center OR explores farther out! */
+export interface DirectionalMapBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Computes directional playable map bounds that expand strongly on the exact sides
+ * of every captured/conquered region (plus exploration radius)!
+ */
+export function getDirectionalMapBounds(
+  capturedRegions: RegionId[],
+  exploredMaxDist = 0
+): DirectionalMapBounds {
+  const baseHalf = 56;
+  const exploreHalf = exploredMaxDist > 0 ? Math.ceil(exploredMaxDist + 48) : baseHalf;
+  const initial = Math.min(GIANT_WORLD_HARD_CAP, Math.max(baseHalf, exploreHalf));
+
+  let minX = -initial;
+  let maxX = initial;
+  let minZ = -initial;
+  let maxZ = initial;
+
+  for (const rid of capturedRegions) {
+    if (rid === 1) continue;
+    const def = REGION_DEFS[rid];
+    if (!def) continue;
+    const cx = def.center.x;
+    const cz = def.center.z;
+    const bonus = def.isGrandPalace ? 68 : 42;
+    if (cx < -10) minX = Math.max(-GIANT_WORLD_HARD_CAP, Math.min(minX, cx - bonus - 30));
+    if (cx > 10) maxX = Math.min(GIANT_WORLD_HARD_CAP, Math.max(maxX, cx + bonus + 30));
+    if (cz < -10) minZ = Math.max(-GIANT_WORLD_HARD_CAP, Math.min(minZ, cz - bonus - 30));
+    if (cz > 10) maxZ = Math.min(GIANT_WORLD_HARD_CAP, Math.max(maxZ, cz + bonus + 30));
+    // Also add generous push on the primary side of each captured palace!
+    if (Math.abs(cx) >= Math.abs(cz)) {
+      if (cx < 0) minX = Math.max(-GIANT_WORLD_HARD_CAP, minX - 18);
+      else maxX = Math.min(GIANT_WORLD_HARD_CAP, maxX + 18);
+    } else {
+      if (cz < 0) minZ = Math.max(-GIANT_WORLD_HARD_CAP, minZ - 18);
+      else maxZ = Math.min(GIANT_WORLD_HARD_CAP, maxZ + 18);
+    }
+  }
+
+  return { minX, maxX, minZ, maxZ };
+}
+
+/** Dynamic playable map half-size synchronized with directional captured expansions! */
 export function getMapHalfSize(capturedRegions: RegionId[], exploredMaxDist = 0): number {
-  const capturedCount = Math.max(0, capturedRegions.length - 1);
-  const byCapture = 56 + capturedCount * 18;
-  const byExplore = exploredMaxDist > 0 ? Math.ceil(exploredMaxDist + 48) : byCapture;
-  return Math.min(GIANT_WORLD_HARD_CAP, Math.max(byCapture, byExplore));
+  const b = getDirectionalMapBounds(capturedRegions, exploredMaxDist);
+  return Math.min(GIANT_WORLD_HARD_CAP, Math.max(-b.minX, b.maxX, -b.minZ, b.maxZ));
 }
 
 /** Bulk +20 troops pack price increases by exactly +20% every purchase! */

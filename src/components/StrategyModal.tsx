@@ -242,32 +242,97 @@ export function StrategyModal({
           </span>
         </div>
 
-        {/* Toggleable Interactive Tip */}
+        {/* Toggleable Interactive Guide & Tips */}
         {st.showTips && (
-          <div className="flex items-start justify-between gap-2 border-b border-amber-400/25 bg-[#1b190f] px-4 py-2 text-[11px] text-amber-100">
-            <div className="flex items-start gap-2">
-              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
-              <span>
-                {tab === 'espionage'
-                  ? isAr
-                    ? '1) جنّد جاسوساً ثم اختر القلعة والهدف لإرساله. عند نجاحه يكشف البوابة الضعيفة ويقلل كمائن قوافل الإمداد، ويمنحك +30% ضرر حصار!'
-                    : '1) Hire a spy and send them to a target castle. Success reveals the weak gate, lowers convoy ambush chance, and grants +30% siege damage!'
-                  : tab === 'siege'
+          <div className="border-b border-amber-400/25 bg-[#1b190f] px-4 py-2.5 text-[11px] text-amber-100">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 font-extrabold text-amber-300">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {tab === 'espionage'
                     ? isAr
-                      ? '2) اختر القلعة والبوابة المستهدفة (المكشوفة بالتجسس تمنح +30% ضرر)، أنشئ المعسكر، ابنِ معدات الحصار، وأرسل قوافل الإمداد قبل القصف والاقتحام.'
-                      : '2) Pick castle & gate (intel weak gate gives +30% DMG), set up camp, build siege gear, send supply convoys, breach walls, and storm to capture!'
-                    : isAr
-                      ? '3) كل قلعة تحتلها تتحول إلى مستوطنة تنمو عبر 5 مراحل وتنتج الطعام والحديد والأسلحة ومواد البناء والذهب تلقائياً بأداء خفيف جداً.'
-                      : '3) Every captured castle becomes a settlement evolving across 5 stages, producing food, iron, weapons, materials & gold in lightweight aggregate ticks.'}
-              </span>
+                      ? 'شرح التجسس والاستطلاع + نصائح سريعة'
+                      : 'Espionage Guide & Quick Tips'
+                    : tab === 'siege'
+                      ? isAr
+                        ? 'شرح حصار القلاع خطوة بخطوة + نصائح'
+                        : 'Castle Siege Step-by-Step Guide & Tips'
+                      : isAr
+                        ? 'شرح تطوير المدن والمستوطنات + نصائح'
+                        : 'City Growth Guide & Quick Tips'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleTips(false)}
+                className="text-amber-300/80 hover:text-amber-200 cursor-pointer shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onToggleTips(false)}
-              className="text-amber-300/80 hover:text-amber-200 cursor-pointer shrink-0"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+
+            {tab === 'espionage' && (
+              <div className="mt-1.5 grid grid-cols-1 gap-1.5 text-[10px] leading-relaxed text-amber-100/95 sm:grid-cols-2">
+                <div className="rounded-lg border border-cyan-400/25 bg-black/25 px-2.5 py-1.5">
+                  <strong className="text-cyan-300">
+                    {isAr ? 'الخطوات: ' : 'Steps: '}
+                  </strong>
+                  {isAr
+                    ? '1) جنّد جاسوساً (كلما زادت رتبته زادت نسبة نجاحه). 2) اختر القلعة الحمراء والهدف (القلعة / الأبراج / طرق الإمداد). 3) أرسله وانتظر عودة التقرير المؤكد.'
+                    : '1) Hire a spy (higher rank = higher success rate). 2) Pick an enemy castle & mission target. 3) Dispatch and wait for the confirmed intel report.'}
+                </div>
+                <div className="rounded-lg border border-amber-400/25 bg-black/25 px-2.5 py-1.5">
+                  <strong className="text-amber-300">
+                    {isAr ? 'نصيحة ذهبية: ' : 'Pro Tip: '}
+                  </strong>
+                  {isAr
+                    ? 'لا تبدأ حصار أي قلعة قبل تجسسها! التقرير المؤكد يكشف البوابة الضعيفة (+30% ضرر حصار) ويقلل كمائن قوافل الإمداد بشكل كبير. وإذا أُسر جاسوسك ادفع فديته ليحتفظ بخبرته.'
+                    : 'Never besiege blind! A confirmed report reveals the weak gate (+30% siege DMG) and drastically lowers supply convoy ambushes. Ransom captured spies to keep their XP.'}
+                </div>
+              </div>
+            )}
+
+            {tab === 'siege' && (
+              <div className="mt-1.5 grid grid-cols-1 gap-1.5 text-[10px] leading-relaxed text-amber-100/95 sm:grid-cols-2">
+                <div className="rounded-lg border border-rose-400/25 bg-black/25 px-2.5 py-1.5">
+                  <strong className="text-rose-300">
+                    {isAr ? 'الترتيب الصحيح للحصار: ' : 'Proper Siege Order: '}
+                  </strong>
+                  {isAr
+                    ? '1) اختر القلعة والبوابة ذات النجمة ★ (الضعيفة). 2) أنشئ المعسكر وحدد البوابة. 3) اصنع معدات حصار من الورشة بالأسفل. 4) أرسل قافلة إمداد. 5) اضغط «قصف وهجوم» حتى يصبح «جاهز للاقتحام» ثم اقتحم القلعة!'
+                    : '1) Select the castle & ★ weak gate. 2) Setup siege camp. 3) Craft siege equipment below. 4) Send a supply convoy. 5) Breach until "Ready to Storm", then capture!'}
+                </div>
+                <div className="rounded-lg border border-amber-400/25 bg-black/25 px-2.5 py-1.5">
+                  <strong className="text-amber-300">
+                    {isAr ? 'نصائح القصف والدفاع: ' : 'Assault & Defense Tips: '}
+                  </strong>
+                  {isAr
+                    ? 'ركّز على القصف بالمنجنيق والمدق معاً لكسر السور والبوابة بسرعة. وحافظ على حراس داخل قلعتك لأن الأعداء يزحفون من أقصى أطراف الخريطة نحو بوابتك!'
+                    : 'Pair catapults and battering rams to crack walls and gates fast. Keep defenders near your own castle because enemy waves march from the far edges of the map!'}
+                </div>
+              </div>
+            )}
+
+            {tab === 'cities' && (
+              <div className="mt-1.5 grid grid-cols-1 gap-1.5 text-[10px] leading-relaxed text-amber-100/95 sm:grid-cols-2">
+                <div className="rounded-lg border border-emerald-400/25 bg-black/25 px-2.5 py-1.5">
+                  <strong className="text-emerald-300">
+                    {isAr ? 'طريقة التشغيل: ' : 'How It Works: '}
+                  </strong>
+                  {isAr
+                    ? 'كل قلعة تحتلها تتحول إلى مدينة تنمو عبر 5 مراحل، وتنتج الطعام والحديد والأسلحة ومواد البناء والذهب تلقائياً لتمويل الجواسيس ومعدات الحصار.'
+                    : 'Each captured castle becomes a city evolving through 5 stages, generating food, iron, weapons, materials & gold automatically to fund spies and siege gear.'}
+                </div>
+                <div className="rounded-lg border border-amber-400/25 bg-black/25 px-2.5 py-1.5">
+                  <strong className="text-amber-300">
+                    {isAr ? 'نصائح الإدارة: ' : 'Management Tips: '}
+                  </strong>
+                  {isAr
+                    ? 'فعّل «نمو تلقائي» مع «اقتراح ذكي» لتوازن الطعام والسعادة. إذا قلّ الطعام غيّر الأولوية إلى «زراعة»، وإذا كنت تجهّز لحصار كبير حوّلها إلى «صناعة» أو «عسكري».'
+                    : 'Enable Auto-Grow and use Auto-Suggest to keep food & happiness balanced. Pick Agriculture when food drops, or Industry/Military before a major siege.'}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
