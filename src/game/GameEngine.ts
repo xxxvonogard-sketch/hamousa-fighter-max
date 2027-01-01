@@ -282,6 +282,13 @@ const _raycaster = new THREE.Raycaster();
 const _frustum = new THREE.Frustum();
 const _projScreenMatrix = new THREE.Matrix4();
 const _frustumSphere = new THREE.Sphere(new THREE.Vector3(), 2.4);
+const _colDaySky = new THREE.Color();
+const _colDuskSky = new THREE.Color('#e09068');
+const _colNightSky = new THREE.Color('#19243d');
+const _colGround = new THREE.Color();
+const _colSun = new THREE.Color();
+const _colSunDusk = new THREE.Color('#ff9d57');
+const _colSunNight = new THREE.Color('#9bb8f5');
 
 function detectSoftwareGl(): boolean {
   try {
@@ -594,7 +601,6 @@ export class GameEngine {
     this.buildWeatherParticles();
     HamoosaGraphics.current = this.saveData.settings.realismLevel;
     this.applyGraphicsSettings(this.saveData.settings);
-    this.applyGraphicsPreset(HamoosaGraphics.presets[this.saveData.settings.realismLevel]);
     this.rebuildWallsAndGuards();
     this.rebuildSectorOutpostWalls();
     this.updateDynamicBorderLine();
@@ -1949,11 +1955,14 @@ export class GameEngine {
     return {
       setResolutionScale: (scale: number) => {
         if (this.isSoftwareGl) {
-          this.renderer.setPixelRatio(1);
+          if (this.renderer.getPixelRatio() !== 1) this.renderer.setPixelRatio(1);
           return;
         }
         const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
-        this.renderer.setPixelRatio(THREE.MathUtils.clamp(baseDpr * scale * 0.85, 0.65, 2));
+        const nextPr = THREE.MathUtils.clamp(baseDpr * scale * 0.85, 0.65, 2);
+        if (Math.abs(this.renderer.getPixelRatio() - nextPr) >= 0.04) {
+          this.renderer.setPixelRatio(nextPr);
+        }
         this.lastAppliedDynScale = scale;
       },
       setShadowQuality: (resolution: number) => {
@@ -1985,8 +1994,11 @@ export class GameEngine {
         this.textures.grass.anisotropy = aniso;
         this.textures.stone.anisotropy = aniso;
         if (this.groundMat) {
-          this.groundMat.bumpScale = quality <= 1 ? 0 : quality >= 4 ? 0.14 : 0.08;
-          this.groundMat.needsUpdate = true;
+          const nextBump = quality <= 1 ? 0 : quality >= 4 ? 0.14 : 0.08;
+          if (this.groundMat.bumpScale !== nextBump) {
+            this.groundMat.bumpScale = nextBump;
+            this.groundMat.needsUpdate = true;
+          }
         }
       },
       setAntiAliasing: (_samples: number) => {
@@ -4285,12 +4297,13 @@ export class GameEngine {
     this.perfAnalyzer.recordFrame(frameMs, readBrowserMemoryMb());
     if (!this.isSoftwareGl && this.saveData.settings.dynamicResolution !== false) {
       this.advDynResTimer += dt;
-      if (this.advDynResTimer >= 0.45) {
+      // 2.5s window + 0.08 step prevents WebGL backbuffer resize stutter during active play
+      if (this.advDynResTimer >= 2.5) {
         this.advDynResTimer = 0;
         const avgMs = this.advancedPerfMonitor.getAverageFrameTime() || frameMs;
         this.advancedDynRes.update(avgMs);
         const scaled = this.advancedDynRes.getScale();
-        if (Math.abs(scaled - this.lastAppliedDynScale) >= 0.015) {
+        if (Math.abs(scaled - this.lastAppliedDynScale) >= 0.08) {
           this.advancedGraphicsBackend.setResolutionScale(scaled);
         }
       }
@@ -4305,7 +4318,7 @@ export class GameEngine {
     }
 
     this.snapshotTimer += dt;
-    if (this.snapshotTimer >= 0.22) {
+    if (this.snapshotTimer >= 0.38) {
       this.snapshotTimer = 0;
       this.emitSnapshot();
     }
@@ -4748,17 +4761,20 @@ export class GameEngine {
     const dayFactor = THREE.MathUtils.clamp((sunElev + 0.15) / 0.85, 0, 1);
     const duskFactor = Math.max(0, 1 - Math.abs(sunElev) * 3.8);
 
-    const daySky =
+    _colDaySky.set(
       this.season === 'winter'
-        ? new THREE.Color(this.rainIntensity === 'heavy' ? '#475569' : this.rainIntensity === 'medium' ? '#64748b' : '#94b2cb')
+        ? this.rainIntensity === 'heavy'
+          ? '#475569'
+          : this.rainIntensity === 'medium'
+            ? '#64748b'
+            : '#94b2cb'
         : this.season === 'autumn'
-          ? new THREE.Color('#c8a782')
+          ? '#c8a782'
           : this.season === 'summer'
-            ? new THREE.Color('#8ec5f0')
-            : new THREE.Color('#9ec4e0');
-    const duskSky = new THREE.Color('#e09068');
-    const nightSky = new THREE.Color('#19243d');
-    this.skyColor.copy(nightSky).lerp(daySky, dayFactor).lerp(duskSky, duskFactor * 0.65);
+            ? '#8ec5f0'
+            : '#9ec4e0'
+    );
+    this.skyColor.copy(_colNightSky).lerp(_colDaySky, dayFactor).lerp(_colDuskSky, duskFactor * 0.65);
     this.scene.background = this.skyColor;
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(this.skyColor);
@@ -4769,15 +4785,16 @@ export class GameEngine {
 
     // Seasonal meadow color grading (lush spring / sunny summer / amber autumn / frosty winter)
     if (this.groundMat) {
-      const targetGround =
+      _colGround.set(
         this.season === 'winter'
-          ? new THREE.Color('#c7d9e8')
+          ? '#c7d9e8'
           : this.season === 'autumn'
-            ? new THREE.Color('#c2a56c')
+            ? '#c2a56c'
             : this.season === 'summer'
-              ? new THREE.Color('#e6f0c9')
-              : new THREE.Color('#ffffff');
-      this.groundMat.color.lerp(targetGround, Math.min(1, dt * 1.4));
+              ? '#e6f0c9'
+              : '#ffffff'
+      );
+      this.groundMat.color.lerp(_colGround, Math.min(1, dt * 1.4));
     }
 
     this.sunLight.position.set(
@@ -4786,8 +4803,8 @@ export class GameEngine {
       32
     );
     const sunBase = this.season === 'winter' ? '#dbeafe' : this.season === 'autumn' ? '#ffdfa8' : '#fff4dc';
-    const sunColor = new THREE.Color(sunBase).lerp(new THREE.Color('#ff9d57'), duskFactor * 0.8).lerp(new THREE.Color('#9bb8f5'), (1 - dayFactor) * 0.9);
-    this.sunLight.color.copy(sunColor);
+    _colSun.set(sunBase).lerp(_colSunDusk, duskFactor * 0.8).lerp(_colSunNight, (1 - dayFactor) * 0.9);
+    this.sunLight.color.copy(_colSun);
     const stormDim = this.rainIntensity === 'heavy' ? 0.52 : this.rainIntensity === 'medium' ? 0.72 : 1.0;
     this.sunLight.intensity = (0.55 + dayFactor * 1.85) * stormDim;
     this.hemiLight.intensity = (0.48 + dayFactor * 0.62) * (0.78 + 0.22 * stormDim);
