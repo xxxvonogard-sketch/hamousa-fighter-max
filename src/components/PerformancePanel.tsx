@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Activity, Cpu, Gauge, Play, Shield, Zap } from 'lucide-react';
+import { Activity, Cpu, Download, Gauge, Play, Shield, Zap } from 'lucide-react';
+import type { FullPerformanceExport } from '../game/graphics/PerformanceAnalyzer';
 import {
   FORMATION_META,
   type BenchmarkResult,
@@ -19,6 +20,7 @@ interface PerformancePanelProps {
   onToggleOverlay: (show: boolean) => void;
   onGetMetrics?: () => PerformanceMetrics | null;
   onRunStressTest?: (scenario: BenchmarkScenarioId) => Promise<BenchmarkResult | null>;
+  onExportReport?: () => FullPerformanceExport | null;
 }
 
 const BENCH_SCENARIOS: { id: BenchmarkScenarioId; ar: string; en: string }[] = [
@@ -41,10 +43,12 @@ export function PerformancePanel({
   onToggleOverlay,
   onGetMetrics,
   onRunStressTest,
+  onExportReport,
 }: PerformancePanelProps) {
   const [metrics, setMetrics] = useState<PerformanceMetrics | null>(null);
   const [testingId, setTestingId] = useState<BenchmarkScenarioId | null>(null);
   const [results, setResults] = useState<BenchmarkResult[]>([]);
+  const [exportedReport, setExportedReport] = useState<FullPerformanceExport | null>(null);
 
   useEffect(() => {
     if (!onGetMetrics) return;
@@ -278,6 +282,42 @@ export function PerformancePanel({
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {onExportReport && (
+        <div className="space-y-1.5 border-t border-slate-800/80 pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              const rep = onExportReport();
+              if (rep) setExportedReport(rep);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>
+              {isAr ? 'تصدير تقرير الأداء (performance.json)' : 'Export Report (performance.json)'}
+            </span>
+          </button>
+          {exportedReport && (
+            <div className="rounded-lg border border-slate-800 bg-black/35 px-2.5 py-1.5 text-[10px] text-slate-300 tabular-nums">
+              {exportedReport.performance.sample_count ? (
+                <div>
+                  {isAr
+                    ? `تم التصدير: متوسط ${exportedReport.performance.average_fps} FPS · ${exportedReport.performance.sample_count} عيّنة`
+                    : `Exported: avg ${exportedReport.performance.average_fps} FPS · ${exportedReport.performance.sample_count} samples`}
+                </div>
+              ) : (
+                <div>{isAr ? 'لا توجد عيّنات كافية بعد.' : 'No samples yet.'}</div>
+              )}
+              {exportedReport.issues.length > 0 && (
+                <div className="mt-1 text-amber-300">
+                  {exportedReport.issues.join(' · ')}
+                </div>
+              )}
             </div>
           )}
         </div>

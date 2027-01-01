@@ -76,6 +76,27 @@ import {
 } from './performance/ArmyFormationSystem';
 import { NavigationCache } from './performance/NavigationOptimizer';
 import { DustSpritePool, ParticlePool, ProjectilePool } from './performance/ObjectPools';
+import { defaultFactions } from './factions';
+import {
+  AdvancedPerformanceMonitor,
+  DynamicResolution,
+  LODLevel,
+  QualityPresets,
+  ResourceCache,
+  applyAdvancedGraphicsSettings,
+  calculateLOD,
+  mapRealismToGraphicsQuality,
+  type GraphicsBackend,
+} from './graphics/AdvancedGraphicsModule';
+import {
+  GamePerformanceAnalyzer,
+  GraphicsConfigStorage,
+  downloadPerformanceReport,
+  readBrowserMemoryMb,
+  type FullPerformanceExport,
+} from './graphics/PerformanceAnalyzer';
+import { DynamicResolutionController } from './performance/DynamicResolutionController';
+import { GateQueueManager } from './performance/GateQueueManager';
 import {
   DeviceCapabilityDetector,
   DynamicQualityController,
@@ -440,6 +461,18 @@ export class GameEngine {
   private deviceSummary = 'Desktop WebGL';
   private recommendedProfile: ResolvedQualityProfile = 'medium';
   private dynamicQuality = new DynamicQualityController('medium');
+  private dynamicRes = new DynamicResolutionController();
+  private advancedPerfMonitor = new AdvancedPerformanceMonitor();
+  private advancedDynRes = new DynamicResolution();
+  private graphicsResourceCache = new ResourceCache<THREE.BufferGeometry | THREE.Material>();
+  private configuredRenderDistance = 500;
+  private advDynResTimer = 0;
+  private lastAppliedDynScale = 1.0;
+  private advancedGraphicsBackend!: GraphicsBackend;
+  private perfAnalyzer = new GamePerformanceAnalyzer(120);
+  private graphicsConfigStorage = new GraphicsConfigStorage();
+  private gateQueue = new GateQueueManager();
+  private gateQueueScratch = { x: 0, z: 0 };
   private authLocked = false;
   private visibleSoldiersLastFrame = 0;
   private lastNavCacheOut = { x: 0, z: 0 };
@@ -540,6 +573,17 @@ export class GameEngine {
     this.projectilePool = new ProjectilePool(this.bulletGeo, this.goldBulletMat, this.redBulletMat, 48);
     this.particlePool = new ParticlePool(this.particleGeo, 128);
     this.dustPool = new DustSpritePool(this.textures.speedDust, 24);
+
+    // Register shared GPU geometries & materials in the active ResourceCache
+    this.graphicsResourceCache.store('particleGeo', this.particleGeo, 2);
+    this.graphicsResourceCache.store('bulletGeo', this.bulletGeo, 2);
+    this.graphicsResourceCache.store('goldBulletMat', this.goldBulletMat, 2);
+    this.graphicsResourceCache.store('redBulletMat', this.redBulletMat, 2);
+    this.graphicsResourceCache.store('rippleGeo', this.rippleGeo, 2);
+    this.graphicsResourceCache.store('coinGeo', this.coinGeo, 2);
+    this.graphicsResourceCache.store('woodGeo', this.woodGeo, 2);
+    this.graphicsResourceCache.store('stoneGeo', this.stoneGeo, 2);
+    this.advancedGraphicsBackend = this.createAdvancedGraphicsBackend();
 
     this.scene.add(this.wallGroup);
     this.scene.add(this.perimeterGroup);
@@ -1901,44 +1945,117 @@ export class GameEngine {
     return false;
   }
 
-  private applyGraphicsSettings(s: GameSettings) {
-    // 1. Resolution scaling (keeps software WebGL crisp & safe at 1.0)
-    if (this.isSoftwareGl) {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-    } else {
-      const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.renderer.setPixelRatio(THREE.MathUtils.clamp(baseDpr * s.resolutionScale * 0.85, 0.65, 2));
-
-      // 2. Shadow tier control
-      if (s.shadowQuality === 'off') {
-        this.renderer.shadowMap.enabled = false;
-        this.sunLight.castShadow = false;
-      } else {
+  private createAdvancedGraphicsBackend(): GraphicsBackend {
+    return {
+      setResolutionScale: (scale: number) => {
+        if (this.isSoftwareGl) {
+          this.renderer.setPixelRatio(1);
+          return;
+        }
+        const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.renderer.setPixelRatio(THREE.MathUtils.clamp(baseDpr * scale * 0.85, 0.65, 2));
+        this.lastAppliedDynScale = scale;
+      },
+      setShadowQuality: (resolution: number) => {
+        if (this.isSoftwareGl || resolution <= 0) {
+          this.renderer.shadowMap.enabled = false;
+          this.sunLight.castShadow = false;
+          return;
+        }
         this.renderer.shadowMap.enabled = true;
         this.sunLight.castShadow = true;
         this.renderer.shadowMap.type =
-          s.shadowQuality === 'low' ? THREE.BasicShadowMap : s.shadowQuality === 'medium' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-        const smSize =
-          s.shadowQuality === 'ultra' ? 2048 : s.shadowQuality === 'high' ? 1024 : 512;
-        if (this.sunLight.shadow.mapSize.x !== smSize) {
-          this.sunLight.shadow.mapSize.set(smSize, smSize);
+          resolution <= 512
+            ? THREE.BasicShadowMap
+            : resolution <= 1024
+              ? THREE.PCFShadowMap
+              : THREE.PCFSoftShadowMap;
+        // Cap WebGL shadow map size safely to GPU max (max 2048 on browsers for stability)
+        const capped = Math.min(2048, resolution);
+        if (this.sunLight.shadow.mapSize.x !== capped) {
+          this.sunLight.shadow.mapSize.set(capped, capped);
           this.sunLight.shadow.map?.dispose();
           this.sunLight.shadow.map = null;
         }
-      }
-    }
+      },
+      setTextureQuality: (quality: number) => {
+        const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+        const aniso =
+          quality <= 1 ? 1 : quality === 2 ? Math.min(4, maxAniso) : maxAniso;
+        this.textures.grass.anisotropy = aniso;
+        this.textures.stone.anisotropy = aniso;
+        if (this.groundMat) {
+          this.groundMat.bumpScale = quality <= 1 ? 0 : quality >= 4 ? 0.14 : 0.08;
+          this.groundMat.needsUpdate = true;
+        }
+      },
+      setAntiAliasing: (_samples: number) => {
+        // WebGL antialias is fixed at context creation time; keep safe no-op without faking MSAA changes.
+      },
+      setAmbientOcclusion: (_enabled: boolean) => {
+        // No SSAO post-processing pass attached in this lightweight WebGL renderer.
+      },
+      setReflections: (enabled: boolean) => {
+        this.scene.environment = enabled ? this.envTexture : null;
+      },
+      setBloom: (_enabled: boolean) => {
+        // No EffectComposer bloom pass attached in this WebGL pipeline.
+      },
+      setRenderDistance: (distance: number) => {
+        this.configuredRenderDistance = Math.max(120, Math.min(800, distance));
+        this.camera.far = Math.max(420, this.configuredRenderDistance + 120);
+        this.camera.updateProjectionMatrix();
+        if (this.scene.fog instanceof THREE.Fog) {
+          this.scene.fog.far = Math.min(360, this.configuredRenderDistance);
+        }
+      },
+    };
+  }
 
-    // 3. Texture & bump detail quality
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    const aniso =
-      s.textureQuality === 'low' ? 1 : s.textureQuality === 'medium' ? Math.min(4, maxAniso) : maxAniso;
-    this.textures.grass.anisotropy = aniso;
-    this.textures.stone.anisotropy = aniso;
-    if (this.groundMat) {
-      this.groundMat.bumpScale = s.textureQuality === 'low' ? 0 : s.textureQuality === 'ultra' ? 0.14 : 0.08;
-      this.groundMat.needsUpdate = true;
-    }
+  private applyGraphicsSettings(s: GameSettings) {
+    // Build & apply settings via the active Advanced Graphics Enhancement Module
+    const qualityEnum = mapRealismToGraphicsQuality(s.realismLevel);
+    const adv = QualityPresets.get(qualityEnum);
+    adv.resolutionScale = s.resolutionScale;
+    adv.maxFPS = s.targetFps ?? 60;
+    adv.dynamicResolution = s.dynamicResolution !== false;
+    adv.shadows = s.shadowQuality !== 'off';
+    adv.shadowResolution =
+      s.shadowQuality === 'off'
+        ? 0
+        : s.shadowQuality === 'low'
+          ? 512
+          : s.shadowQuality === 'medium'
+            ? 1024
+            : s.shadowQuality === 'high'
+              ? 2048
+              : 4096;
+    adv.textureQuality =
+      s.textureQuality === 'low' ? 1 : s.textureQuality === 'medium' ? 2 : s.textureQuality === 'high' ? 3 : 4;
+    adv.reflections = s.lightingQuality !== 'low';
+
+    this.dynamicRes.reset(s.resolutionScale);
+    this.advancedDynRes.setTargetFPS(adv.maxFPS);
+    this.advancedDynRes.setBounds(0.6, s.resolutionScale);
+    this.advancedDynRes.reset(s.resolutionScale);
+
+    applyAdvancedGraphicsSettings(this.advancedGraphicsBackend, adv);
+
+    // Persist graphics configuration cleanly (never reporting unsupported post-FX as enabled)
+    this.graphicsConfigStorage.settings = {
+      quality: adv.quality,
+      resolution_scale: adv.resolutionScale,
+      shadows: adv.shadows,
+      ambient_occlusion: false,
+      reflections: adv.reflections,
+      bloom: false,
+      dynamic_resolution: adv.dynamicResolution,
+      texture_quality: adv.textureQuality,
+      anti_aliasing: 0,
+      render_distance: this.configuredRenderDistance,
+      fps_limit: adv.maxFPS,
+    };
+    this.graphicsConfigStorage.save();
 
     // 4. Lighting quality (rim + torches)
     const allowTorchLights = !this.isSoftwareGl && s.lightingQuality !== 'low';
@@ -1947,13 +2064,22 @@ export class GameEngine {
     });
     this.rimLight.visible = s.lightingQuality !== 'low';
 
-    // 5. Detail density (show/hide extra biome props)
+    // 5. Detail density & active LOD distance visibility check
     const showProps = s.detailDensity !== 'low';
+    const maxPropDist = s.detailDensity === 'low' ? 40 : s.detailDensity === 'medium' ? 85 : 190;
     this.detailProps.forEach((obj) => {
-      obj.visible = showProps;
+      if (!showProps) {
+        obj.visible = false;
+        return;
+      }
+      const dist = Math.hypot(
+        obj.position.x - this.camTarget.x,
+        obj.position.z - this.camTarget.z
+      );
+      obj.visible = calculateLOD(dist, 30, 80, maxPropDist) !== LODLevel.CULLED;
     });
 
-    // 6. Keep particle scale & reflections synced with realism tier
+    // 6. Keep particle scale synced with realism tier
     this.particleScale =
       s.realismLevel === 'ultra_low'
         ? 0.1
@@ -1964,7 +2090,6 @@ export class GameEngine {
             : s.effectsQuality === 'high'
               ? 0.8
               : 1;
-    this.scene.environment = s.lightingQuality === 'low' ? null : this.envTexture;
   }
 
   private buildWeatherParticles() {
@@ -3475,6 +3600,7 @@ export class GameEngine {
     this.projectiles = [];
     for (const d of this.dustSprites) this.scene.remove(d.sprite);
     this.dustSprites = [];
+    this.gateQueue.clear();
 
     if (wipeSave) {
       this.armyResetCounts = null;
@@ -4154,6 +4280,22 @@ export class GameEngine {
       this.applyQualityProfilePreset(nextAutoProfile);
     }
 
+    // Active Advanced Graphics Performance Monitor & Dynamic Resolution Scaling
+    this.advancedPerfMonitor.update(dt);
+    this.perfAnalyzer.recordFrame(frameMs, readBrowserMemoryMb());
+    if (!this.isSoftwareGl && this.saveData.settings.dynamicResolution !== false) {
+      this.advDynResTimer += dt;
+      if (this.advDynResTimer >= 0.45) {
+        this.advDynResTimer = 0;
+        const avgMs = this.advancedPerfMonitor.getAverageFrameTime() || frameMs;
+        this.advancedDynRes.update(avgMs);
+        const scaled = this.advancedDynRes.getScale();
+        if (Math.abs(scaled - this.lastAppliedDynScale) >= 0.015) {
+          this.advancedGraphicsBackend.setResolutionScale(scaled);
+        }
+      }
+    }
+
     if (this.noticeTimer > 0) {
       this.noticeTimer -= dt;
       if (this.noticeTimer <= 0) {
@@ -4621,7 +4763,8 @@ export class GameEngine {
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(this.skyColor);
       this.scene.fog.near = this.rainIntensity === 'heavy' ? 42 : this.rainIntensity === 'medium' ? 68 : 110;
-      this.scene.fog.far = this.rainIntensity === 'heavy' ? 145 : this.rainIntensity === 'medium' ? 225 : 360;
+      const weatherFogFar = this.rainIntensity === 'heavy' ? 145 : this.rainIntensity === 'medium' ? 225 : 360;
+      this.scene.fog.far = Math.min(weatherFogFar, this.configuredRenderDistance);
     }
 
     // Seasonal meadow color grading (lush spring / sunny summer / amber autumn / frosty winter)
@@ -5217,7 +5360,7 @@ export class GameEngine {
       }
 
       let target = u.targetId !== null ? this.unitByIdScratch.get(u.targetId) ?? null : null;
-      if (target && target.team === u.team) target = null;
+      if (target && !defaultFactions.isHostileUnits(u.kind, target.kind)) target = null;
 
       // Smart Follow Leash: if ordered to follow King and lagging >16m behind, break combat lock & sprint to catch up!
       if (u.team === 'player' && u.kind !== 'king' && u.state === 'follow' && king) {
@@ -5252,7 +5395,7 @@ export class GameEngine {
         let bestScore = Infinity;
         for (let ni = 0; ni < nearby.length; ni++) {
           const other = nearby[ni].unit;
-          if (other.team === u.team) continue;
+          if (!defaultFactions.isHostileUnits(u.kind, other.kind)) continue;
           const dx = other.visual.root.position.x - pos.x;
           const dz = other.visual.root.position.z - pos.z;
           const dSq = dx * dx + dz * dz;
@@ -5347,13 +5490,45 @@ export class GameEngine {
           continue;
         }
 
+        // Safety rule: never walk straight into hostile enemies; retreat behind frontline!
+        let threatX = 0;
+        let threatZ = 0;
+        let threatCount = 0;
+        const nearThreats = this.unitSpatialQuery.query(pos.x, pos.z, 7.2, this.nearbyUnitsScratch);
+        for (let ti = 0; ti < nearThreats.length; ti++) {
+          const other = nearThreats[ti].unit;
+          if (!defaultFactions.isHostileUnits(u.kind, other.kind)) continue;
+          const dx = pos.x - other.visual.root.position.x;
+          const dz = pos.z - other.visual.root.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 7.2 && d > 0.01) {
+            const weight = (7.2 - d) / 7.2;
+            threatX += (dx / d) * weight;
+            threatZ += (dz / d) * weight;
+            threatCount++;
+          }
+        }
+        if (threatCount > 0 && king && Math.hypot(threatX, threatZ) > 0.05) {
+          const safeLen = Math.hypot(threatX, threatZ);
+          const dirX = threatX / safeLen;
+          const dirZ = threatZ / safeLen;
+          u.vx = THREE.MathUtils.damp(u.vx, dirX * u.speed * 1.15, 10, dt);
+          u.vz = THREE.MathUtils.damp(u.vz, dirZ * u.speed * 1.15, 10, dt);
+          pos.x += u.vx * dt;
+          pos.z += u.vz * dt;
+          this.applyWorldConstraints(pos, 0.6);
+          u.visual.root.rotation.y = Math.atan2(dirX, dirZ);
+          this.animateUnit(u, true, dt);
+          continue;
+        }
+
         let healTarget: UnitEntity | null = null;
         if (king && myRole !== 'base' && king.hp < king.maxHp * 0.98) {
           healTarget = king;
         } else {
           let bestRatio = 0.95;
           for (const ally of this.units) {
-            if (ally.team !== 'player' || ally.id === u.id) continue;
+            if (!defaultFactions.isAllyUnits(u.kind, ally.kind) || ally.id === u.id) continue;
             const ratio = ally.hp / ally.maxHp;
             if (ratio < bestRatio && pos.distanceTo(ally.visual.root.position) < 16) {
               bestRatio = ratio;
@@ -5609,6 +5784,36 @@ export class GameEngine {
       } else {
         // Compute smart intermediate waypoint (bridges over river, gates through walls!)
         this.computeNextWaypoint(pos, moveGoal, _tmpVecC);
+
+        // Sequential gate & bridge traffic queue prevents squad pileups in narrow openings
+        const gateNowSec = performance.now() * 0.001;
+        const distSouthGate = Math.hypot(pos.x, pos.z - this.innerWallBounds.maxZ);
+        const distNorthGate = Math.hypot(pos.x, pos.z - this.innerWallBounds.minZ);
+        const nearRiverZ = Math.abs(pos.z - RIVER_Z) < 6.0 && Math.abs(_tmpVecC.z - RIVER_Z) < 2.2;
+        if (distSouthGate < 5.5 && Math.abs(_tmpVecC.z - this.innerWallBounds.maxZ) < 2.6 && Math.abs(_tmpVecC.x) < 4.5) {
+          this.gateQueue.requestPassage('gate_south', 0, this.innerWallBounds.maxZ, 'z', u.id, pos.x, pos.z, gateNowSec, this.gateQueueScratch);
+          _tmpVecC.set(this.gateQueueScratch.x, 0, this.gateQueueScratch.z);
+        } else if (distNorthGate < 5.5 && Math.abs(_tmpVecC.z - this.innerWallBounds.minZ) < 2.6 && Math.abs(_tmpVecC.x) < 4.5) {
+          this.gateQueue.requestPassage('gate_north', 0, this.innerWallBounds.minZ, 'z', u.id, pos.x, pos.z, gateNowSec, this.gateQueueScratch);
+          _tmpVecC.set(this.gateQueueScratch.x, 0, this.gateQueueScratch.z);
+        } else if (nearRiverZ) {
+          let closestBx = BRIDGE_XS[0];
+          let bestBd = Math.abs(_tmpVecC.x - closestBx);
+          for (let bi = 1; bi < BRIDGE_XS.length; bi++) {
+            const bd = Math.abs(_tmpVecC.x - BRIDGE_XS[bi]);
+            if (bd < bestBd) {
+              bestBd = bd;
+              closestBx = BRIDGE_XS[bi];
+            }
+          }
+          if (bestBd < 4.5) {
+            this.gateQueue.requestPassage(`bridge_${closestBx}`, closestBx, RIVER_Z, 'z', u.id, pos.x, pos.z, gateNowSec, this.gateQueueScratch);
+            _tmpVecC.set(this.gateQueueScratch.x, 0, this.gateQueueScratch.z);
+          }
+        } else {
+          this.gateQueue.pruneUnit(u.id);
+        }
+
         _tmpVecA.subVectors(_tmpVecC, pos);
         _tmpVecA.y = 0;
         const len = _tmpVecA.length();
@@ -5852,6 +6057,7 @@ export class GameEngine {
       });
 
       this.units.splice(idx, 1);
+      this.gateQueue.pruneUnit(target.id);
 
       if (target.team === 'enemy') {
         const def = UNIT_DEFS[target.kind];
@@ -6242,6 +6448,8 @@ export class GameEngine {
       defensive: 'دفاعي',
       line: 'خطي',
       column: 'طابور',
+      circle: 'دائري',
+      wedge: 'إسفيني',
       surround: 'تطويق',
       rear_guard: 'حرس خلفي',
     };
@@ -6419,6 +6627,10 @@ export class GameEngine {
     return res;
   }
 
+  exportPerformanceReport(): FullPerformanceExport {
+    return downloadPerformanceReport(this.perfAnalyzer, 'performance.json');
+  }
+
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
@@ -6436,6 +6648,7 @@ export class GameEngine {
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener(HAMOOSA_GRAPHICS_CHANGE_EVENT, this.onGraphicsChange);
+    this.graphicsResourceCache.removeUnused();
     this.particlePool.dispose();
     this.dustPool.dispose();
     this.audio.dispose();

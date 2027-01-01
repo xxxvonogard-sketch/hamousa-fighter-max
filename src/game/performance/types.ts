@@ -7,6 +7,8 @@ export type FormationType =
   | 'defensive'
   | 'line'
   | 'column'
+  | 'wedge'
+  | 'circle'
   | 'surround'
   | 'rear_guard';
 
@@ -162,6 +164,8 @@ export const FORMATION_META: {
   { id: 'defensive', labelAr: 'دفاعي', labelEn: 'Defensive' },
   { id: 'line', labelAr: 'خطي', labelEn: 'Line' },
   { id: 'column', labelAr: 'طابور', labelEn: 'Column' },
+  { id: 'wedge', labelAr: 'إسفيني', labelEn: 'Wedge' },
+  { id: 'circle', labelAr: 'دائري', labelEn: 'Circle' },
   { id: 'surround', labelAr: 'تطويق', labelEn: 'Surround' },
   { id: 'rear_guard', labelAr: 'حرس خلفي', labelEn: 'Rear Guard' },
 ];

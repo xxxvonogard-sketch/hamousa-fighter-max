@@ -174,3 +174,78 @@ export class SoldierCollisionManager {
     return this.totalObstacles;
   }
 }
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+/**
+ * SoldierSpatialGrid: Exact TypeScript port of /native/performance/SoldierSpatialGrid.hpp.
+ * Performs O(1) cell-bucket indexing followed by an exact circular distance check
+ * (dx * dx + dy * dy <= radiusSquared) with safe guards for cellSize and negative radius.
+ */
+export class SoldierSpatialGrid {
+  private readonly cellSize: number;
+  private soldierPositions: Vec2[] = [];
+  private readonly grid = new Map<string, number[]>();
+
+  constructor(size = 128) {
+    this.cellSize = size > 0 ? size : 128;
+  }
+
+  rebuild(positions: Vec2[]): void {
+    this.grid.clear();
+    this.soldierPositions = positions;
+
+    for (let i = 0; i < positions.length; i++) {
+      const key = this.getCellKey(positions[i]);
+      let bucket = this.grid.get(key);
+      if (!bucket) {
+        bucket = [];
+        this.grid.set(key, bucket);
+      }
+      bucket.push(i);
+    }
+  }
+
+  findNearby(position: Vec2, radius: number): number[] {
+    const result: number[] = [];
+    if (radius < 0) {
+      return result;
+    }
+
+    const minX = Math.floor((position.x - radius) / this.cellSize);
+    const maxX = Math.floor((position.x + radius) / this.cellSize);
+    const minY = Math.floor((position.y - radius) / this.cellSize);
+    const maxY = Math.floor((position.y + radius) / this.cellSize);
+    const radiusSquared = radius * radius;
+
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        const bucket = this.grid.get(`${x},${y}`);
+        if (!bucket) continue;
+
+        for (let b = 0; b < bucket.length; b++) {
+          const index = bucket[b];
+          const other = this.soldierPositions[index];
+          const dx = other.x - position.x;
+          const dy = other.y - position.y;
+
+          if (dx * dx + dy * dy <= radiusSquared) {
+            result.push(index);
+          }
+        }
+      }
+    }
+
+    return result;
+  }
+
+  private getCellKey(position: Vec2): string {
+    const cx = Math.floor(position.x / this.cellSize);
+    const cy = Math.floor(position.y / this.cellSize);
+    return `${cx},${cy}`;
+  }
+}
+

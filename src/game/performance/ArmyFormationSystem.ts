@@ -110,6 +110,29 @@ export class FormationSlotManager {
         out.z = -(2.6 + row * spacing);
         return;
       }
+      case 'wedge': {
+        // V-shaped assault spearhead formation leading behind/beside the King
+        const rank = Math.floor((Math.sqrt(8 * index + 1) - 1) / 2);
+        const firstInRank = (rank * (rank + 1)) / 2;
+        const posInRank = index - firstInRank;
+        const centerOffset = posInRank - rank * 0.5;
+        out.x = centerOffset * spacing * 1.15;
+        out.z = -(2.4 + rank * spacing * 0.95);
+        return;
+      }
+      case 'circle': {
+        // Evenly spaced circular shield ring expanding gracefully with army size
+        const ringCap = Math.max(10, Math.min(total, 18));
+        const ring = Math.floor(index / ringCap);
+        const localIdx = index % ringCap;
+        const countInRing = Math.min(ringCap, total - ring * ringCap);
+        const angle = (localIdx / Math.max(1, countInRing)) * Math.PI * 2;
+        const minR = (countInRing * spacing) / (Math.PI * 2);
+        const r = Math.max(isProtectRole ? 2.4 : 3.2, minR) + ring * 1.7;
+        out.x = Math.cos(angle) * r;
+        out.z = Math.sin(angle) * r;
+        return;
+      }
       case 'defensive': {
         // Tight multi-ring shield circle around the King
         const ring = Math.floor(Math.sqrt(index / 3.2));

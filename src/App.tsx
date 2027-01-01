@@ -1476,6 +1476,7 @@ export default function App() {
               onRunStressTest={(sc) =>
                 engineRef.current?.runStressTest(sc) ?? Promise.resolve(null)
               }
+              onExportPerfReport={() => engineRef.current?.exportPerformanceReport() ?? null}
             />
           )}
 

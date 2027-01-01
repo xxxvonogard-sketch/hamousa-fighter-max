@@ -25,6 +25,7 @@ import type {
   CommanderRole,
   MusicState,
 } from '../game/audio/types';
+import type { FullPerformanceExport } from '../game/graphics/PerformanceAnalyzer';
 import type {
   BenchmarkResult,
   BenchmarkScenarioId,
@@ -74,6 +75,7 @@ interface SettingsModalProps {
   onTogglePerfOverlay?: (show: boolean) => void;
   onGetPerfMetrics?: () => PerformanceMetrics | null;
   onRunStressTest?: (scenario: BenchmarkScenarioId) => Promise<BenchmarkResult | null>;
+  onExportPerfReport?: () => FullPerformanceExport | null;
 }
 
 export function SettingsModal({
@@ -106,6 +108,7 @@ export function SettingsModal({
   onTogglePerfOverlay,
   onGetPerfMetrics,
   onRunStressTest,
+  onExportPerfReport,
 }: SettingsModalProps) {
   const isAr = settings.language === 'ar';
   const [confirmReset, setConfirmReset] = useState(false);
@@ -541,6 +544,19 @@ export function SettingsModal({
                   }
                   className="w-full accent-amber-400"
                 />
+                <label className="mt-2 flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-1.5 cursor-pointer">
+                  <span className="font-semibold text-slate-200">
+                    {isAr ? 'دقة ديناميكية تلقائية (تقليل اللاج)' : 'Dynamic Resolution (Auto FPS)'}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.dynamicResolution !== false}
+                    onChange={(e) =>
+                      onUpdateSettings({ dynamicResolution: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-amber-400"
+                  />
+                </label>
               </div>
 
               {/* Day/Night Cycle Toggle */}
@@ -754,6 +770,7 @@ export function SettingsModal({
             onToggleOverlay={(show) => onTogglePerfOverlay?.(show)}
             onGetMetrics={onGetPerfMetrics}
             onRunStressTest={onRunStressTest}
+            onExportReport={onExportPerfReport}
           />
 
           {/* Reset Current Run Only (Preserves Permanent Achievements, Gems & Settings!) */}

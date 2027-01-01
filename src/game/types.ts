@@ -202,6 +202,7 @@ export interface GameSettings {
   effectsQuality: QualityTier;
   detailDensity: QualityTier;
   resolutionScale: number; // 0.65 .. 1.5
+  dynamicResolution?: boolean; // Automatic FPS-driven scaling
   targetFps: TargetFps;
   dayNightCycle: boolean;
   seasonMode: SeasonId | 'auto';
